@@ -1,11 +1,12 @@
 import {graphAncestors,normalize,validateGraph} from '../../../shared/graph.js';
 import {companyTheme} from '../../../shared/theme.js';
+import {businessMembers} from '../../../shared/sheetState.js';
 const clone=value=>JSON.parse(JSON.stringify(value));
 
 // Copy authored subgraphs. Only translate whole branches: never re-layout their cards.
 export function generalBusinessSheet(graph,line,company='') {
  const source=new Map(graph.nodes.map(n=>[n.id,n]));
- const people=graph.nodes.filter(n=>n.type==='EMPLOYEE' && normalize(n.metadata?.businessLine)===normalize(line));
+ const people=businessMembers(graph,line,company);
  const ancestors=new Map(people.map(n=>[n.id,graphAncestors(graph,n.id)]));
  const ownManagers=people.filter(n=>/GERENTE/.test(normalize(n.subtitle)));
  const common=graph.nodes.filter(n=>n.type==='EMPLOYEE' && !people.some(p=>p.id===n.id) && /GERENTE/.test(normalize(n.subtitle)) && people.length && people.every(p=>ancestors.get(p.id).has(n.id)));

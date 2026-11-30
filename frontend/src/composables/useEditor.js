@@ -52,6 +52,10 @@ export function useEditor() {
     };
     commit(next);
   }
+  function promoteVisualCopy(node=selected.value) {
+    if(!node || node.type!=='EMPLOYEE' || !node.employeeId || !node.metadata?.visualOnly) throw new Error('Selecciona una copia visual vinculada a un trabajador.');
+    updateNode({...copy(node),metadata:{...node.metadata,visualOnly:false}});
+  }
   function addNode(node) {
     commit({ ...graph.value, nodes: [...graph.value.nodes, node],...(graph.value.deletedCards ? {deletedCards:graph.value.deletedCards.filter(id=>id!==cardKey(node))}:{}) });
     selectNode(node.id);
@@ -173,6 +177,7 @@ export function useEditor() {
     undo,
     redo,
     updateNode,
+    promoteVisualCopy,
     moveNode,
     moveNodes,
     addNode,

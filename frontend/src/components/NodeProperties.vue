@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { isGroupingNode } from "../../../shared/graph.js";
 const props = defineProps({ node: Object });
-const emit = defineEmits(["save", "duplicate", "remove", "layout"]);
+const emit = defineEmits(["save", "duplicate", "remove", "layout", "promote"]);
 const form = ref(null);
 watch(
   () => props.node,
@@ -144,7 +144,8 @@ const labels = computed(() => Object.fromEntries(Object.entries(allLabels).filte
     </form>
     <div v-if="form.type !== 'JUNCTION'" class="property-actions">
       <button @click="emit('duplicate')">{{ form.type === 'EMPLOYEE' ? 'Duplicar como copia visual' : grouping ? 'Duplicar agrupador' : 'Duplicar tarjeta' }}</button
-      ><button @click="emit('layout')">Distribuir esta rama</button
+      ><button v-if="form.type==='EMPLOYEE' && form.employeeId && form.metadata.visualOnly" @click="emit('promote',JSON.parse(JSON.stringify(form)))">Convertir en tarjeta real</button>
+      <button @click="emit('layout')">Distribuir esta rama</button
       ><button class="danger" @click="emit('remove')">{{ grouping ? 'Eliminar agrupador' : 'Eliminar tarjeta' }}</button>
     </div>
     <p class="muted small" v-if="form.employeeId">

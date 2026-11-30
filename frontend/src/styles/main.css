@@ -702,7 +702,7 @@ small {
   flex-shrink: 0;
 }
 .card-title {
-  font-size: 11px;
+  font-size: calc(14px * var(--card-text-scale, 1));
   line-height: 1.45;
   font-weight: var(--card-weight, 650);
   font-style: var(--card-font-style, normal);
@@ -712,13 +712,13 @@ small {
   -webkit-box-orient: vertical;
   overflow: hidden;
   flex-shrink: 0;
-  max-height: 32px;
+  max-height: none;
 }
 .card-subtitle {
   font-weight: var(--card-subtitle-weight, 400);
   font-style: var(--card-font-style, normal);
   text-decoration: var(--card-decoration, none);
-  font-size: 9px;
+  font-size: calc(12px * var(--card-text-scale, 1));
   line-height: 1.4;
   opacity: 0.7;
   margin-top: 4px;
@@ -730,8 +730,9 @@ small {
   min-height: 0;
 }
 .card-content { display: flex; flex-direction: column; justify-content: space-evenly; flex: 1; min-height: 0; gap: 2px; }
-.card-details { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; font-size: 8px; line-height: 1.3; opacity: 0.7; flex-shrink: 0; }
-.chart-card:not(.is-manual) .card-title { line-height: 1.25; max-height: 28px; }
+.card-details { display:block; overflow-wrap:anywhere; font-size:calc(10px * var(--card-text-scale, 1)); line-height:1.2; opacity:0.85; flex-shrink:0; }
+.card-title,.card-subtitle { display:block; overflow:visible; overflow-wrap:anywhere; -webkit-line-clamp:unset; flex-shrink:0; }
+.chart-card:not(.is-manual) .card-title { line-height:1.2; }
 .chart-card:not(.is-manual) .card-subtitle { margin-top: 2px; line-height: 1.25; -webkit-line-clamp: 1; flex-shrink: 0; }
 .card-employment-status { position: absolute; right: 6px; bottom: 8px; }
 .visual-copy-label { position: absolute; top: 3px; right: 5px; padding: 1px 4px; border-radius: 3px; background: var(--brand-soft, #ededf8); color: var(--brand-color, #30306c); font-size: 6px; font-weight: 600; line-height: 1.3; letter-spacing: 0.2px; }
@@ -806,6 +807,8 @@ small {
 .group-heading { position: relative; display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 4px; padding: 4px 8px 6px; border-bottom-width: 2px; box-sizing: border-box; }
 .group-heading-title { font-size: 11px; letter-spacing: 0.6px; text-transform: uppercase; font-weight: var(--card-weight, 650); font-style: var(--card-font-style, normal); text-decoration: var(--card-decoration, none); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .group-heading-subtitle { font-size: 9px; opacity: 0.7; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.group-heading-title { font-size:13px; }
+.group-heading-subtitle { font-size:11px; }
 .group-toggle { align-self: center; padding: 1px 12px; min-height: 17px; font-size: 8px; border-radius: 12px; border: 1px solid currentColor; color: inherit; background: white; }
 .junction-node.is-editable::before { content: ""; position: absolute; inset: -9px; border-radius: 50%; }
 .junction-node .vue-flow__handle { width: 5px; height: 5px; border-width: 1px; opacity: 0; transition: opacity 120ms; }

@@ -4,6 +4,7 @@ import { cardTextColor, cardTextStyle, connectionAnchor, groupBaseStyle } from "
 import { cardContent } from "./cardContent.js";
 import { drawVectorGraph } from "./vectorPdf.js";
 import {presentationEdgePath} from './edgePath.js';
+import {fitCardText,cardTextMaxScale} from './cardTextFit.js';
 import { companyTheme } from "../../../shared/theme.js";
 import { isGroupingNode, subordinateCounts } from "../../../shared/graph.js";
 import {
@@ -140,6 +141,8 @@ function exportTile(graph, bounds, showNames, left, top, width, height, teams) {
     frame.append(card);
   }
   document.body.append(frame);
+  const cards=[...frame.querySelectorAll('.chart-card')],exported=graph.nodes.filter(n=>n.type!=='JUNCTION' && !isGroupingNode(n) && isCompleteInTile(n,bounds,left,top,width,height));
+  cards.forEach((card,index)=>fitCardText(card,cardTextMaxScale(exported[index])));
   return frame;
 }
 function download(dataUrl, filename) {

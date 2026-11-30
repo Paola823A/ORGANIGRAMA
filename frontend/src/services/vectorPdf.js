@@ -3,6 +3,7 @@ import { isGroupingNode } from '../../../shared/graph.js';
 import { cardContent } from './cardContent.js';
 import { cardTextColor,connectionAnchor } from './cardStyle.js';
 import {presentationEdgePath} from './edgePath.js';
+import {CARD_TEXT_SIZES,cardTextMaxScale} from './cardTextFit.js';
 
 // Native PDF text and drawing commands remain sharp at any zoom level.
 export function drawVectorGraph(pdf,graph,bounds,{teams,showNames=true}) {
@@ -41,8 +42,8 @@ export function drawVectorGraph(pdf,graph,bounds,{teams,showNames=true}) {
     } else pdf.roundedRect(left,top,width,height,5*scale,5*scale,'FD');
     pdf.setLineDashPattern([],0);
     const content=cardContent(node,showNames);
-    const fields=[{text:content.heading,size:11,bold:style.bold!==false},
-      {text:content.name,size:9,bold:!!style.bold},{text:content.area,size:8},{text:content.branch,size:8}].filter(f=>f.text);
+    const fields=[{text:content.heading,size:CARD_TEXT_SIZES.heading,bold:style.bold!==false},
+      {text:content.name,size:CARD_TEXT_SIZES.name,bold:!!style.bold},{text:content.area,size:CARD_TEXT_SIZES.details},{text:content.branch,size:CARD_TEXT_SIZES.details}].filter(f=>f.text);
     const align=group ? 'center':style.textAlign || 'left',innerWidth=Math.max(1,node.width-22)*scale;
     const fontStyle=bold=>bold ? style.italic ? 'bolditalic':'bold' : style.italic ? 'italic':'normal';
     function layout(factor) {
@@ -51,8 +52,8 @@ export function drawVectorGraph(pdf,graph,bounds,{teams,showNames=true}) {
         return {...f,lines:pdf.splitTextToSize(f.text,innerWidth),lineHeight:f.size*1.3*scale*factor,factor};
       });
     }
-    let rows=layout(1),available=Math.max(10,node.height-20-(parent ? 20:0))*scale;
-    for(let attempt=0;attempt<10 && rows.reduce((sum,f)=>sum+f.lines.length*f.lineHeight,0)>available;attempt++) rows=layout(rows[0].factor*0.85);
+    let rows=layout(cardTextMaxScale(node)),available=Math.max(10,node.height-20-(parent ? 20:0))*scale;
+    for(let attempt=0;attempt<35 && rows.reduce((sum,f)=>sum+f.lines.length*f.lineHeight,0)>available;attempt++) rows=layout(rows[0].factor*0.9);
     const total=rows.reduce((sum,f)=>sum+f.lines.length*f.lineHeight,0);
     let cursor=top+10*scale+Math.max(0,(available-total)/2);
     pdf.setTextColor(color(cardTextColor(node)));

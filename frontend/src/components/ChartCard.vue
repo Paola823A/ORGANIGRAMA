@@ -1,10 +1,16 @@
 <script setup>
 import CardHandles from "./CardHandles.vue";
 import { cardTextColor, cardTextStyle } from "../services/cardStyle.js";
-import { computed } from "vue";
+import { computed,ref,onMounted,onBeforeUnmount,watch,nextTick } from "vue";
+import {fitCardText,cardTextMaxScale} from '../services/cardTextFit.js';
 import { cardContent } from "../services/cardContent.js";
 const props = defineProps({ data: Object });
 const content = computed(() => cardContent(props.data.node, props.data.showNames));
+const article=ref(null);let observer,frame;
+function resizeText() {cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>fitCardText(article.value,cardTextMaxScale(props.data.node)));}
+onMounted(()=>{observer=new ResizeObserver(resizeText);observer.observe(article.value);resizeText();document.fonts?.ready.then(resizeText);});
+watch([()=>content.value.heading,()=>content.value.name,()=>content.value.area,()=>content.value.branch,()=>JSON.stringify(props.data.node.style),()=>props.data.hasChildren,()=>props.data.teamCount,()=>props.data.node.metadata.visualOnly],()=>nextTick(resizeText));
+onBeforeUnmount(()=>{observer?.disconnect();cancelAnimationFrame(frame);});
 const labels = {
   EMPLOYEE: "Colaborador",
   POSITION: "Puesto",
@@ -17,6 +23,7 @@ const labels = {
 </script>
 <template>
   <article
+    ref="article"
     class="chart-card"
     :class="{
       'is-highlighted': data.highlight,

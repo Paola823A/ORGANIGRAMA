@@ -11,6 +11,7 @@ import GraphCanvas from "../../components/GraphCanvas.vue";
 import {boardOptions,positionGroup,positionCounts} from '../../services/boardFilters.js';
 import { useAuth } from "../../composables/useAuth.js";
 import {openWorkspace,workspaceView,workspaceTabs} from '../../services/sheetWorkspace.js';
+import {searchGraph} from '../../services/graphSearch.js';
 const activeSheet=ref('');
 const { can } = useAuth();
 const positionFilter=ref('');
@@ -37,7 +38,7 @@ const company = computed(() =>
     companies.value.find((c) => c.id === companyId.value),
   ),
   chartId = computed(() => company.value?.chart_id);
-const publishedWorkspace=computed(()=>openWorkspace(graph.value));
+const publishedWorkspace=computed(()=>openWorkspace(graph.value,company.value?.name));
 const sheets=computed(()=>workspaceTabs(publishedWorkspace.value,false,'ORGANIGRAMA'));
 const sheetGraph=computed(()=>workspaceView(publishedWorkspace.value,activeSheet.value,company.value?.name));
 async function chooseSheet(line) {
@@ -54,16 +55,7 @@ const displayed = computed(() => {
 const peopleCount = computed(() => countPeople(displayed.value));
 const positionTotals=computed(()=>positionCounts(displayed.value.nodes,filters.value));
 const results = computed(() => {
-  const q = normalize(query.value);
-  return q
-    ? graph.value.nodes
-        .filter(
-          (n) =>
-            n.type === "EMPLOYEE" &&
-            normalize(`${n.title} ${n.subtitle} ${n.metadata.dni}`).includes(q),
-        )
-        .slice(0, 40)
-    : [];
+  return searchGraph(sheetGraph.value.nodes,query.value).slice(0,40);
 });
 const filterOptions=computed(()=>boardOptions(sheetGraph.value.nodes,filters.value));
 let request = 0,
@@ -260,12 +252,12 @@ function date(value) {
             v-model="query"
             @focus="searchOpen = true"
             @input="searchOpen = true"
-            placeholder="Buscar nombre, DNI o puesto…"
-            aria-label="Buscar trabajador"
+            placeholder="Buscar personal o agrupador…"
+            aria-label="Buscar personal o agrupador"
           />
           <div v-if="query && searchOpen" class="search-results">
             <button v-for="n in results" :key="n.id" @click="locate(n)">
-              <strong>{{ showNames ? n.title : n.subtitle }}</strong
+              <strong>{{ n.type==='EMPLOYEE' ? (showNames ? n.title : n.subtitle) : n.title }}</strong
               ><small>{{ n.metadata.dni }} · {{ n.subtitle }}</small
               ><small>Tarjeta {{ n.id.slice(0, 8) }}</small>
             </button>

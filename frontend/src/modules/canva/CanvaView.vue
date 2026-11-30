@@ -13,7 +13,7 @@ import { api } from "../../services/api.js";
 import { useCompanies } from "../../composables/useCompanies.js";
 import { useEditor } from "../../composables/useEditor.js";
 import { autoLayout, reflowVisibleGraph } from "../../services/layout.js";
-import { graphAncestors, normalize, visibleGraph } from "../../../../shared/graph.js";
+import { graphAncestors, normalize, visibleGraph,validateGraph } from "../../../../shared/graph.js";
 import GraphCanvas from "../../components/GraphCanvas.vue";
 import NodeProperties from "../../components/NodeProperties.vue";
 import { editorShortcut } from "../../services/editorShortcuts.js";
@@ -22,11 +22,77 @@ import { restoreCompactedPoint } from "../../services/compactLayout.js";
 import { exportGraph } from "../../services/export.js";
 import { selectedGraph } from "../../services/exportSelection.js";
 import {boardFilterLabels,boardOptions,matchesBoard,positionCounts} from '../../services/boardFilters.js';
-import {openWorkspace,updateWorkspace,workspaceView,serializeWorkspace,workspaceTabs,createSheet,renameSheet,duplicateSheet,deleteSheet,reorderSheet} from '../../services/sheetWorkspace.js';
+import {openWorkspace,updateWorkspace,workspaceView,serializeWorkspace,workspaceTabs,createSheet,renameSheet,duplicateSheet,deleteSheet,reorderSheet,copyBusinessSheetToGeneral} from '../../services/sheetWorkspace.js';
 import {copyGeneralBusinessStructures} from '../../services/generalBusinessSheet.js';
+import {searchGraph} from '../../services/graphSearch.js';
+import {writeRecovery,readRecovery,clearSavedRecovery} from '../../services/draftRecovery.js';
+import {useAuth} from '../../composables/useAuth.js';
+const {user:editingUser,localMode:editingLocally}=useAuth();
+const conflictingRecovery=ref(null);
+let savingPromise=null;
+function draftBody() {
+ if(!draft.value || !workspace) return null;
+ updateWorkspace(workspace,activeSheet.value,graph.value);
+ return {...serializeWorkspace(workspace),name:draft.value.name,content_revision:draft.value.content_revision};
+}
+function persistRecovery() {
+ if(!dirty.value) return null;
+ if(!editingUser.value?.id && !editingLocally.value) return null;
+ try {return writeRecovery(window.localStorage,editingUser.value?.id || 'local',draft.value.id,draftBody(),activeSheet.value);}
+ catch {return null;}
+}
+function recoverOnOpen(value) {
+ conflictingRecovery.value=null;
+ try {
+  const recovery=readRecovery(window.localStorage,editingUser.value?.id || 'local',value.id);
+  if(!recovery) return;
+  validateGraph(recovery.entry.body);
+  if(recovery.entry.body.content_revision!==value.content_revision) {conflictingRecovery.value={...recovery,draftId:value.id};notice.value='Hay cambios locales recuperables de otra revisión. Puedes recuperarlos en un borrador aparte.';return;}
+  draft.value={...value,name:recovery.entry.body.name};loadWorkspace({...value,...recovery.entry.body});
+  const sheet=recovery.entry.activeSheet;
+  if(sheet && workspace.sheets.some(s=>s.id===sheet && !s.deleted)) {activeSheet.value=sheet;editor.load(workspaceView(workspace,sheet,company.value?.name));}
+  workspaceDirty.value=true;notice.value='Se recuperaron los cambios locales de la sesión anterior.';
+ }catch(e){error.value=`No se pudo recuperar la copia local: ${e.message}`;}
+}
+async function recoverAsNewDraft() {
+ if(!conflictingRecovery.value || conflictingRecovery.value.draftId!==draft.value?.id || busy.value) return;
+ const recovery=conflictingRecovery.value;busy.value=true;error.value='';
+ try {
+  const created=await api(`/charts/${chartId.value}/drafts`,{method:'POST',body:{name:`${recovery.entry.body.name.slice(0,180)} (recuperado)`,mode:'empty'}});
+  const value=await api(`/drafts/${created.id}`,{method:'PUT',body:{...recovery.entry.body,content_revision:created.content_revision,name:created.name}});
+  clearSavedRecovery(window.localStorage,recovery.key,recovery.entry.body);
+  draft.value=value;savedName.value=value.name;loadWorkspace(value);conflictingRecovery.value=null;await refreshLists();
+ }catch(e){error.value=e.message;}finally{busy.value=false;}
+}
 let workspace=null;
 const workspaceDirty=ref(false),allSheets=ref([]),archivedSheets=ref([]),sheetMenu=ref(null);
 const sheetMenuPosition=ref({}),draggedSheet=ref(null),dropSheet=ref(null);
+const generalCopySource=ref('');
+const copyableBusinessSheets=computed(()=>allSheets.value.filter(s=>s.kind==='BUSINESS'));
+function openGeneralCopy() {
+ if(busy.value) return;
+ generalCopySource.value=copyableBusinessSheets.value.find(s=>s.id===activeSheet.value)?.id || copyableBusinessSheets.value[0]?.id || '';
+ sheetMenu.value=null;dialog.value='copyToGeneral';
+}
+async function copyIntoGeneral() {
+ if(busy.value || !draft.value) return;
+ const expectedDraft=draft.value.id,sourceId=generalCopySource.value;
+ error.value='';
+ try {
+  // Persist earlier edits first so the history contains a recoverable state.
+  if(dirty.value) await save();
+  if(draft.value?.id!==expectedDraft) return;
+  if(dirty.value) throw new Error('No se pudo guardar el estado anterior. No se copió la estructura.');
+  await chooseSheet('');
+  if(draft.value?.id!==expectedDraft || activeSheet.value) return;
+  const result=copyBusinessSheetToGeneral(workspace,sourceId,company.value?.name);
+  editor.commit(result.graph);workspaceRevision++;workspaceDirty.value=true;
+  dialog.value='';await save();await nextTick();
+  const first=displayed.value.nodes.find(n=>result.insertedIds.includes(n.id));
+  if(first) {editor.selectNode(first.id);canvas.value?.center(first);}
+  if(!dirty.value) notice.value=`Estructura de ${result.name} copiada en GENERAL. La hoja de origen se conserva.`;
+ }catch(e){error.value=e.message;}
+}
 let suppressSheetClickUntil=0;
 function dismissSheetMenu(event) {
  if(event.type==='keydown') {if(event.key==='Escape') sheetMenu.value=null;return;}
@@ -62,7 +128,7 @@ async function dropOnSheet(sheet,event) {
 let workspaceRevision=0;
 function refreshSheetTabs(){allSheets.value=workspaceTabs(workspace);archivedSheets.value=workspaceTabs(workspace,true);}
 function loadWorkspace(value) {
- workspace=openWorkspace(applyBrandTheme(value,company.value?.name));activeSheet.value='';workspaceDirty.value=false;
+ workspace=openWorkspace(applyBrandTheme(value,company.value?.name),company.value?.name);activeSheet.value='';workspaceDirty.value=!!value.workspaceState && workspace.sheets.length!==value.workspaceState.sheets.length;
  workspaceRevision++;refreshSheetTabs();editor.load(workspaceView(workspace,''));
 }
 const activeSheet=ref('');
@@ -98,17 +164,14 @@ const draft = ref(null),
   chosenEdge = ref(null);
 const locateQuery = ref(""), locateOpen = ref(false);
 const locateResults = computed(() => {
-  const query = normalize(locateQuery.value);
-  return query ? graph.value.nodes.filter((node) =>
-    node.type === "EMPLOYEE" &&
-    normalize(`${node.title} ${node.subtitle} ${node.metadata?.dni || ""}`).includes(query),
-  ) : [];
+  return searchGraph(graph.value.nodes,locateQuery.value);
 });
 watch(() => draft.value?.id, () => {
   locateQuery.value = "";
   locateOpen.value = false;
 });
 function locateEmployee(node) {
+  boardFilters.value={businessLine:'',area:'',branch:'',position:''};
   attempt(() => {
     const ancestors = graphAncestors(graph.value, node.id);
     if (graph.value.nodes.some((item) => ancestors.has(item.id) && item.collapsed)) {
@@ -211,19 +274,22 @@ function attempt(fn) {
     error.value = e.message;
   }
 }
-function allowLeave() {
-  return (
-    !dirty.value ||
-    window.confirm("Hay cambios sin guardar. ¿Deseas descartarlos?")
-  );
+async function allowLeave() {
+ if(!dirty.value) return true;
+ persistRecovery();await save();
+ return !dirty.value || window.confirm('No se pudo completar el guardado. ¿Deseas salir? Se intentará conservar la copia de recuperación local.');
 }
 onBeforeRouteLeave(() => allowLeave());
 function beforeUnload(event) {
   if (dirty.value) {
-    event.preventDefault();
-    event.returnValue = "";
+    const recovery=persistRecovery();save({keepalive:true});
+    if(!recovery) {event.preventDefault();event.returnValue='';}
   }
 }
+function saveWhenHidden() {
+ if(document.visibilityState==='hidden' && dirty.value) {persistRecovery();save();}
+}
+function saveOnPageHide() {if(dirty.value) {persistRecovery();save({keepalive:true});}}
 function copySelection() {
   const count = editor.copySelection();
   if (count) notice.value = `${count} ${count === 1 ? 'elemento copiado' : 'elementos copiados'}. Ctrl+V pega copias visuales.`;
@@ -267,12 +333,16 @@ onMounted(() => {
   document.addEventListener('click',dismissSheetMenu);
   document.addEventListener('keydown',dismissSheetMenu);
   window.addEventListener("beforeunload", beforeUnload);
+  document.addEventListener('visibilitychange',saveWhenHidden);
+  window.addEventListener('pagehide',saveOnPageHide);
   window.addEventListener("keydown", onEditorKey);
 });
 onBeforeUnmount(() => {
   document.removeEventListener('click',dismissSheetMenu);
   document.removeEventListener('keydown',dismissSheetMenu);
   window.removeEventListener("beforeunload", beforeUnload);
+  document.removeEventListener('visibilitychange',saveWhenHidden);
+  window.removeEventListener('pagehide',saveOnPageHide);
   window.removeEventListener("keydown", onEditorKey);
   clearTimeout(searchTimer);
 });
@@ -286,7 +356,9 @@ watch(
       reverting = false;
       return;
     }
-    if (previous && !allowLeave()) {
+    const proceed=previous ? await allowLeave():true;
+    if(next!==chartId.value) return;
+    if (!proceed) {
       reverting = true;
       companyId.value =
         companies.value.find((c) => c.chart_id === previous)?.id ||
@@ -331,10 +403,12 @@ async function refreshLists() {
   }
 }
 async function openDraft(id, guard = true, event = null) {
-  if (guard && !allowLeave()) {
+  const requestedChart=chartId.value;
+  if (guard && !await allowLeave()) {
     if (event) event.target.value = draft.value?.id || "";
     return;
   }
+  if(requestedChart!==chartId.value) return;
   busy.value = true;
   error.value = "";
   const key = ++draftLoadRequest,
@@ -345,6 +419,7 @@ async function openDraft(id, guard = true, event = null) {
     draft.value = value;
     savedName.value = value.name;
     loadWorkspace(value);
+    recoverOnOpen(value);
     await nextTick();
     canvas.value?.initialView();
   } catch (e) {
@@ -361,7 +436,9 @@ function newDraft() {
   dialog.value = "new";
 }
 async function createDraft() {
-  if (!allowLeave()) return;
+  const requestedChart=chartId.value;
+  if (!await allowLeave()) return;
+  if(requestedChart!==chartId.value) return;
   busy.value = true;
   error.value = "";
   const creatingMode = mode.value;
@@ -389,7 +466,11 @@ async function createDraft() {
     busy.value = false;
   }
 }
-async function save() {
+function save(options={}) {
+ if(savingPromise) return savingPromise;
+ savingPromise=performSave(options).finally(()=>{savingPromise=null;});return savingPromise;
+}
+async function performSave(options={}) {
   if (!draft.value || busy.value) return;
   busy.value = true;
   error.value = "";
@@ -398,10 +479,12 @@ async function save() {
   const savingWorkspaceRevision=workspaceRevision;
   const submittedGraph = JSON.stringify(graph.value);
   try {
-    updateWorkspace(workspace,activeSheet.value,graph.value);
-    const payload=serializeWorkspace(workspace);
+    const payload=draftBody();
+    const recovery=persistRecovery();
+    if(options.keepalive && new Blob([JSON.stringify(payload)]).size>60000) return;
     const value = await api(`/drafts/${draft.value.id}`, {
       method: "PUT",
+      ...(options.keepalive ? {keepalive:true}:{}),
       body: {
         ...payload,
         name: draft.value.name,
@@ -414,6 +497,7 @@ async function save() {
     if(activeSheet.value===savingSheet) editor.saved.value = submittedGraph;
     workspaceDirty.value=activeSheet.value!==savingSheet || workspaceRevision!==savingWorkspaceRevision;
     autosaveBlocked=false;
+    if(recovery) {try {clearSavedRecovery(window.localStorage,recovery.key,payload);}catch{/* Retain local recovery if storage is unavailable. */}}
     notice.value = "Borrador guardado.";
     await refreshLists();
   } catch (e) {
@@ -427,6 +511,7 @@ const historyEntries=ref([]),historyOpen=ref(false);
 let autosaveTimer,pollTimer,autosaveBlocked=false;
 watch(()=>draft.value?.id,()=>{autosaveBlocked=false;});
 onMounted(()=>{autosaveTimer=setInterval(()=>{if(dirty.value && !busy.value && !autosaveBlocked) save();},20*60*1000);});
+watch([()=>editor.graph.value,()=>draft.value?.name,()=>activeSheet.value,()=>workspaceDirty.value],()=>{if(dirty.value) persistRecovery();},{flush:'post'});
 async function openHistory() {
   error.value='';
   try {historyEntries.value=await api(`/drafts/${draft.value.id}/history`);historyOpen.value=true;}
@@ -676,6 +761,7 @@ function applySync() {
 <template>
   <section class="chart-module">
     <div v-if="error" class="alert error" role="alert">{{ error }}</div>
+    <div v-if="conflictingRecovery && conflictingRecovery.draftId===draft?.id" class="alert" role="status">Hay cambios locales de otra revisión. <button :disabled="busy" @click="recoverAsNewDraft">Recuperar en un nuevo borrador</button></div>
     <div v-if="notice" class="alert success" role="status">
       {{ notice
       }}<button
@@ -720,16 +806,16 @@ function applySync() {
       <div v-show="!toolsHidden" class="editor-tools">
         <div class="search-box editor-person-search" @keydown.esc="locateOpen = false">
           <input v-model="locateQuery" type="search"
-            aria-label="Ubicar personal en Board" placeholder="Ubicar nombre, DNI o puesto…"
+            aria-label="Ubicar tarjetas y agrupadores en Board" placeholder="Buscar personal o agrupador…"
             @focus="locateOpen = true" @input="locateOpen = true"
             @keydown.enter.prevent="locateResults.length && locateEmployee(locateResults[0])" />
           <div v-if="locateQuery && locateOpen" class="search-results">
             <button v-for="node in locateResults" :key="node.id" @click="locateEmployee(node)">
               <strong>{{ node.title }}</strong>
-              <small>{{ node.metadata?.dni || 'Sin DNI' }} · {{ node.subtitle }}</small>
+              <small>{{ node.type==='EMPLOYEE' ? node.metadata?.dni || 'Sin DNI' : 'Agrupador / tarjeta' }} · {{ node.subtitle }}</small>
               <small>{{ node.metadata?.branch }} · Tarjeta {{ node.id.slice(0, 8) }}</small>
             </button>
-            <p v-if="!locateResults.length">No hay trabajadores con esos datos en este borrador.</p>
+            <p v-if="!locateResults.length">No hay tarjetas ni agrupadores con esos datos.</p>
             <small>Selecciona para centrar y editar. Las ramas necesarias se expandirán.</small>
           </div>
         </div>
@@ -810,6 +896,7 @@ function applySync() {
           :node="selected"
           @save="(n) => attempt(() => editor.updateNode(n))"
           @duplicate="attempt(editor.duplicate)"
+          @promote="(node) => attempt(() => editor.promoteVisualCopy(node))"
           @remove="removeSelection"
           @layout="layout(selectedId)"
         />
@@ -864,18 +951,32 @@ function applySync() {
         </aside>
       </div>
       <nav class="business-sheet-tabs" aria-label="Hojas de Board" role="tablist">
-        <button role="tab" :aria-selected="!activeSheet" :class="{active:!activeSheet}" @click="chooseSheet('')">GENERAL</button>
+        <div class="sheet-tab"><button role="tab" :disabled="busy" :aria-selected="!activeSheet" aria-haspopup="menu" :aria-expanded="sheetMenu==='__general__'" :class="{active:!activeSheet}" @click="sheetMenu=null;chooseSheet('')" @contextmenu.prevent="openSheetMenu({id:'__general__'},$event)">GENERAL</button></div>
         <div v-for="sheet in sheets" :key="sheet.id" class="sheet-tab" :class="{'sheet-drop-target':dropSheet===sheet.id}" @dragover.prevent="dropSheet=sheet.id" @dragleave="dropSheet=null" @drop.prevent="dropOnSheet(sheet,$event)">
           <button role="tab" :disabled="busy" :draggable="!busy" :aria-selected="activeSheet===sheet.id" aria-haspopup="menu" :aria-expanded="sheetMenu===sheet.id" :class="{active:activeSheet===sheet.id}" @click="clickSheet(sheet)" @contextmenu.prevent="openSheetMenu(sheet,$event)" @dragstart="startSheetDrag(sheet,$event)" @dragend="endSheetDrag">{{ sheet.name }}</button>
         </div>
         <button :disabled="busy" aria-label="Crear nueva hoja" @click="sheetAction('create')">+</button>
       </nav>
       <Teleport to="body"><div v-if="sheetMenu" class="sheet-context-menu" :style="sheetMenuPosition" role="menu" aria-label="Opciones de hoja">
+        <template v-if="sheetMenu==='__general__'">
+          <button role="menuitem" :disabled="!copyableBusinessSheets.length || busy" @click="openGeneralCopy">Copiar estructura de línea de negocio…</button>
+        </template>
+        <template v-else>
         <button role="menuitem" @click="sheetAction('rename',sheetMenu)">Renombrar hoja</button>
         <button role="menuitem" @click="sheetAction('duplicate',sheetMenu)">Duplicar hoja</button>
         <button v-if="sheets.some(s=>s.id===sheetMenu && s.kind==='BUSINESS' && normalize(s.businessLine || s.name)!=='POST VENTA' && normalize(s.name)!=='POST VENTA')" role="menuitem" @click="sheetAction('copyGeneral',sheetMenu)">Copiar estructura del General</button>
         <button role="menuitem" @click="sheetAction('delete',sheetMenu)">Eliminar hoja</button>
+        </template>
       </div></Teleport>
+      <div v-if="dialog==='copyToGeneral'" class="modal-backdrop" @click.self="!busy && (dialog='')" @keydown.esc="!busy && (dialog='')">
+        <form class="modal" role="dialog" aria-modal="true" aria-labelledby="copy-general-title" @submit.prevent="copyIntoGeneral">
+          <h2 id="copy-general-title">Copiar estructura a GENERAL</h2>
+          <div v-if="error" class="alert error" role="alert">{{ error }}</div>
+          <label>Línea de negocio<select v-model="generalCopySource" required :disabled="busy"><option v-for="sheet in copyableBusinessSheets" :key="sheet.id" :value="sheet.id">{{ sheet.name }}</option></select></label>
+          <p>Se añadirá un bloque independiente debajo del organigrama actual, conservando las tarjetas, conexiones y distribución de la línea elegida. GENERAL y la hoja de origen no perderán sus elementos. Las personas repetidas se cuentan una sola vez.</p>
+          <div class="property-actions"><button type="button" :disabled="busy" @click="dialog=''">Cancelar</button><button type="submit" class="primary" :disabled="busy || !generalCopySource">Copiar a GENERAL</button></div>
+        </form>
+      </div>
       <details v-if="archivedSheets.length"><summary>Estructuras archivadas</summary><button v-for="sheet in archivedSheets" :key="sheet.id" :disabled="busy" @click="sheetAction('archiveRestore',sheet.id)">Recuperar {{ sheet.name }} como hoja personalizada</button></details>
     </template>
     <div v-else class="empty-state">
@@ -898,7 +999,7 @@ function applySync() {
         >Ir a Upload</RouterLink
       >
     </div>
-    <div v-if="dialog" class="modal-backdrop" @click.self="dialog = ''">
+    <div v-if="dialog && dialog!=='copyToGeneral'" class="modal-backdrop" @click.self="dialog = ''">
       <section
         class="modal"
         role="dialog"
